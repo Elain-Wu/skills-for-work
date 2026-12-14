@@ -43,7 +43,7 @@
 2. 把這個 skill 放進你的 agent 讀得到的位置。Claude Code 例：
 
    ```
-   git clone git@github.com:jamielee1999/skills-for-work.git
+   git clone https://github.com/jamielee1999/skills-for-work.git
    ln -s "$PWD/skills-for-work/.agents/skills/worklog" ~/.claude/skills/worklog
    ```
 
