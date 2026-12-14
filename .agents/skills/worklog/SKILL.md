@@ -7,13 +7,14 @@ description: 蒐集使用者在指定期間的 GitHub 貢獻（整個組織）�
 
 **時區一律 Asia/Taipei（UTC+8）**：所有「今天／本週」、週別、日期欄都以台北時間計算（shell 用 `TZ=Asia/Taipei date ...`）。期間預設為「本週」（週一～週日）；使用者可指定「上週」「今天」「YYYY-MM-DD ~ YYYY-MM-DD」。
 設定：環境變數 `WORKLOG_SHEET_ID`、`WORKLOG_MEMBER`（顯示名稱，寫入 member 欄；缺少時請使用者設定，不要猜，更不要用 GitHub 帳號代替）。需已 `gh auth login`、`gws auth login`。`gws` 會在 stderr 印 `Using keyring backend` 一行，解析 JSON 時一律加 `2>/dev/null`。**每一列的 `member` 欄都填 `$WORKLOG_MEMBER`**。
+執行輔助腳本時，請使用本 skill 目錄中的 [tab_requests.py](tab_requests.py)。配點前讀取 [rules.md](rules.md)。本機設定見 [README.md](README.md)。
 
 ## 分頁規則
 每週一個分頁，名稱 `YYYY-Www (MM-DD週~MM-DD週)`，例：`2026-W49 (11-30一~12-06日)`（ISO 週，括號內為該週週一～週日的台北日期；`TZ=Asia/Taipei date -v-mon +%G-W%V`）。分頁名稱不能含 `/`。
 找分頁時只比對開頭的 `YYYY-Www`（用 `spreadsheets get` 列出分頁標題）；期間跨週時各自寫入對應週的分頁。
-不存在時用 `gws sheets spreadsheets batchUpdate` 的 `addSheet` 建立，並把完整分頁名稱寫進 `Summary` 的「工時點數彙整」表週別欄（先讀 `Summary!A:A` 找標題「工時點數彙整」，從其下表頭往下找第一個空格，到「總計」列為止；彙整公式靠這欄找分頁，列數用完就先在總計列上方插列並複製公式），並寫入表頭：
+不存在時用下面的 `tab_requests.py` 建立，並把完整分頁名稱寫進 `Summary` 的「工時點數彙整」表週別欄（先讀 `Summary!A:A` 找標題「工時點數彙整」，從其下表頭往下找第一個空格，到「總計」列為止；彙整公式靠這欄找分頁，列數用完就先在總計列上方插列並複製公式），並寫入表頭：
 `date | member | category | title | points | source | link | key | 取消`（key 在 H，建立分頁時隱藏，只給程式去重用；`取消` 在 I，是勾選框，每列寫入 JSON 布林 `false`（不是字串），會議沒開成時由成員勾選，整列變灰加刪除線）
-新分頁建立後（或補到舊分頁）執行 `gws sheets spreadsheets batchUpdate --json "$(python3 tab_requests.py <sheetId> [新分頁標題] [最後資料列])"`：member／category 下拉選單、類別顏色、凍結並加粗表頭、隱藏 key 欄、`取消` 勾選時整列灰色刪除線；有給「最後資料列」才會替 I2 到該列放勾選框（成員清單在 `MEMBERS`、類別在 `CATS`）。有標題時同一次呼叫就會 addSheet（插在 Summary 後面，index=1，最新一週在最左）。**勾選框要在 append 之後、用 append 回傳的 `updatedRange` 取得最後一列再補上**；不要套到整欄，否則 Sheet 會在每個空列填滿 FALSE。
+新分頁用 `python3 tab_requests.py <sheetId> '<新分頁標題>'` 產生 batchUpdate JSON，一次建立分頁（插在 Summary 後面，最新一週在最左）及設定下拉選單、類別顏色、凍結表頭、隱藏 key 欄與取消列樣式。用 `gws sheets spreadsheets batchUpdate` 提交這份 JSON，並在 `--params` 指定 `spreadsheetId`。**append 後**從回傳的 `updates.updatedRange` 取得最後一列，再用 `python3 tab_requests.py <sheetId> --checkbox-only <最後資料列>` 產生 batchUpdate JSON，設定 I2 到該列的勾選框。勾選框套到整欄會讓空列填滿 FALSE。
 `date` 欄（A）為台北時間的 `YYYY-MM-DD (週)`，例：`2026-12-04 (五)`（週一～日 = 一二三四五六日；用 `valueInputOption=RAW` 寫入以免被轉成日期）。
 
 ## 流程
