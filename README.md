@@ -38,6 +38,17 @@ python3 -B -m unittest discover -s tests/worklog -v
 
 測試使用模擬資料。安裝 skill 時不需要複製 `tests/`。
 
+#### 新增 Jira 專案的 Point 設定
+
+各 Jira 專案的 Point 欄位與計算單位可能不同。現有設定請參考 [Jira 專案對照表](.agents/skills/worklog/rules.md#jira-專案對照表)。
+
+1. 確認新專案的代碼、Point 欄位 ID 與計算單位。
+2. 在 [jira_rows.py](.agents/skills/worklog/jira_rows.py) 的 `POINT_FIELDS` 加入專案代碼與欄位 ID。
+3. 程式目前直接採用欄位原值。若 1 Point 不等於 1 小時，請先確認換算規則並實作換算邏輯。
+4. 更新 [rules.md 的專案對照表](.agents/skills/worklog/rules.md#jira-專案對照表)與 [worklog 使用說明](.agents/skills/worklog/README.md#如何讓其他-jira-專案支援-point-計點)。
+5. 補上單元測試，涵蓋 Point 有值、明填 0、未填及工時優先的情境。執行上述測試後，再用 `--dry-run` 核對新專案的實際票單。
+6. 向本專案提交 PR。
+
 #### 如何增加其他來源
 
 1. 在 [SKILL.md](.agents/skills/worklog/SKILL.md) 的流程中說明資料取得方式。
