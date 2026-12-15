@@ -16,13 +16,34 @@ DAY = timedelta(days=1)
 POINT_FIELDS = {"SUP": "customfield_11100"}
 
 
-def local_day(value):
+def local_time(value):
     # Older Python versions require a colon in Jira offsets such as +0800.
     value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if stamp.tzinfo is None:
         raise ValueError("缺少時區")
-    return stamp.astimezone(TAIPEI).date()
+    return stamp.astimezone(TAIPEI)
+
+
+def local_day(value):
+    return local_time(value).date()
+
+
+def reopen_times(issue):
+    """A missing timestamp means we cannot separate repairs from the original work."""
+    completions = 0
+    times = []
+    for event in issue["history"]:
+        for change in event["items"]:
+            if (change.get("fieldId") or change.get("field")) != "resolution":
+                continue
+            if change.get("to"):
+                completions += 1
+            elif change.get("from"):
+                times.append(local_time(event["created"]) if event.get("created") else None)
+    if completions > len(times) + 1:
+        return [None]
+    return times
 
 
 def monday(day):
@@ -163,6 +184,13 @@ def plan(issues, account, member, site, start, end, rows, other_points, matches=
                 eligible = (fields["resolutiondate"] and fields.get(field) is not None and
                             (fields["assignee"] or {}).get("accountId") == account)
                 candidate = dict(issue, point_field=field, eligible_point=eligible, full_week=full)
+                if logs:
+                    candidate["reopens"] = reopen_times(issue)
+                    if candidate["reopens"]:
+                        candidate["first_start"] = min(
+                            local_time(log["started"]) for log in issue["logs"]
+                            if str(log["id"]) in weeks[week_id(start)]
+                        )
                 if matches.reconcile(candidate, weeks, bucket, item, result):
                     history.unseen.discard(key)
                     continue

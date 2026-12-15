@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from tests.worklog.support import END, SITE, START, fixture, jira_client, jira_rows as j
@@ -21,13 +22,74 @@ class Matching(unittest.TestCase):
         self.data = dict(rows=[], history={}, prs=[dict(row=pr(), branch="feat/sup-8")],
                          links={"SUP-8": dict(same=[URL], separate=[])}, log_ids={})
 
-    def run_plan(self):
+    def run_plan(self, *additional):
         with patch.object(jira_client, "twg", return_value=fixture_identity()), \
-                patch.object(jira_client, "collect", return_value=(SITE, [self.ticket])):
+                patch.object(jira_client, "collect", return_value=(SITE, [self.ticket, *additional])):
             r = j.run(START, END, self.data, {"WORKLOG_MEMBER": "Demo"})
         self.assertFalse(r["errors"])
         self.assertIn("hold_prs", r)
         return r
+
+    def test_jira_failure_leaves_other_sources_intact(self):
+        review = pr(OTHER, "Review: example", .5)
+        review[5], review[7] = "github-review", "github-review:" + OTHER
+        meeting = ["2026-12-07 (一)", "Demo", "其他", "站會", 1, "calendar", "", "calendar:x", False]
+        self.data["rows"] = [pr(), review, meeting]
+        before = deepcopy(self.data)
+        with patch.object(jira_client, "twg", return_value=fixture_identity()), \
+                patch.object(jira_client, "collect", side_effect=jira_client.JiraError("timeout")):
+            r = j.run(START, END, self.data, {"WORKLOG_MEMBER": "Demo"})
+        self.assertIn("Jira 這次沒有查到", r["errors"][0]["reason"])
+        self.assertFalse(r["add"] or r.get("hold_prs") or r.get("exclude_prs"))
+        self.assertEqual(self.data, before)
+
+    def test_parent_and_child_only_count_child(self):
+        child = dict(self.ticket, id="124", key="SUP-9", no_pr=True,
+                     fields=dict(self.fields, parent={"key": "SUP-8"}))
+        self.fields["subtasks"] = [{"key": "SUP-9"}]
+        for logs in ([], self.logs):
+            with self.subTest(logs=len(logs)):
+                self.ticket["logs"] = logs
+                r = self.run_plan(child)
+                self.assertEqual([row[7] for row in r["add"]], ["jira:124"])
+                self.assertEqual(r["hold_prs"], [URL])
+                self.assertIn("父票", r["pending"][0]["reason"])
+
+    def test_unconfigured_projects_use_pr_then_prefer_logged_time(self):
+        for project in ("FIN", "ITP", "NEW"):
+            with self.subTest(project=project):
+                key = project + "-8"
+                self.ticket.update(key=key, logs=[])
+                self.data["prs"][0]["branch"] = key
+                self.data["links"] = {key: dict(same=[URL], separate=[])}
+                r = self.run_plan()
+                self.assertFalse(r["add"] + r["hold_prs"] + r["exclude_prs"])
+                self.ticket["logs"] = self.logs
+                r = self.run_plan()
+                self.assertEqual(r["add"][0][4:6], [.5, "jira-worklog"])
+                self.assertEqual(r["exclude_prs"], [URL])
+
+    def test_reopened_ticket_preserves_completed_point_and_adds_only_new_work(self):
+        self.ticket["no_pr"] = True
+        self.data.update(prs=[], links={})
+        self.fields["customfield_11100"] = 5
+        point, = self.run_plan()["add"]
+        point[0] = "2026-12-01 (二)"
+        self.data["history"] = {"2026-W49": [point]}
+        self.fields["resolutiondate"] = None
+        self.ticket["history"].append({"created": "2026-12-07T09:00:00+0800",
+            "items": [{"fieldId": "resolution", "from": "1", "to": None}]})
+        r = self.run_plan()
+        self.assertFalse(r["add"] + r["switches"])
+        self.ticket["logs"] = [dict(self.logs[1], timeSpentSeconds=3600)]
+        r = self.run_plan()
+        self.assertFalse(r["switches"])
+        log, = r["add"]
+        self.assertEqual(log[4:6], [1, "jira-worklog"])
+        self.data.update(rows=[log], log_ids=r["log_ids"])
+        r = self.run_plan()
+        self.assertFalse(r["add"] + r["switches"] + r["differences"] + r["pending"])
+        self.assertEqual(point[4] + log[4], 6)
 
     def test_verified_zero_excludes_only_same_repo(self):
         self.fields["customfield_11100"] = 0
@@ -89,6 +151,46 @@ class Matching(unittest.TestCase):
         point[8] = True
         self.data["rows"].append(r["switches"][0]["replacement"])
         self.assertFalse(self.run_plan()["switches"])
+
+    def test_active_point_can_switch_to_worklog_after_pr_was_replaced(self):
+        old = pr(points=2)
+        self.data["rows"] = [old]
+        first, = self.run_plan()["switches"]
+        self.assertEqual(first["delta"], 0)
+        old[8] = True
+        point = first["replacement"]
+        self.data["rows"].append(point)
+        self.ticket["logs"] = self.logs
+        r = self.run_plan()
+        self.assertFalse(r["pending"] + r["add"])
+        second, = r["switches"]
+        self.assertEqual(second["previous"], [dict(week="2026-W50", row=point)])
+        self.assertEqual(second["delta"], -1.5)
+        point[8] = True
+        self.data["rows"].append(second["replacement"])
+        self.data["log_ids"] = r["log_ids"]
+        replay = self.run_plan()
+        self.assertFalse(replay["pending"] + replay["switches"] + replay["add"])
+
+    def test_reopening_with_mixed_work_dates_needs_review(self):
+        point, = self.run_plan()["add"]
+        self.data["rows"] = [point]
+        self.ticket["history"].append({"created": "2026-12-07T09:00:00+0800",
+            "items": [{"fieldId": "resolution", "from": "1", "to": None}]})
+        self.ticket["logs"] = self.logs
+        r = self.run_plan()
+        self.assertFalse(r["add"] + r["switches"])
+        self.assertIn("重開", r["pending"][0]["reason"])
+
+    def test_multiple_completions_without_reopening_time_do_not_replace_point(self):
+        point, = self.run_plan()["add"]
+        self.data["rows"] = [point]
+        self.ticket["history"].append({"id": "3", "items": [
+            {"fieldId": "resolution", "from": None, "to": "1"}]})
+        self.ticket["logs"] = self.logs
+        r = self.run_plan()
+        self.assertFalse(r["add"] + r["switches"])
+        self.assertIn("重開", r["pending"][0]["reason"])
 
     def test_moved_log_and_new_week(self):
         self.ticket["logs"] = self.logs
@@ -210,6 +312,26 @@ class Matching(unittest.TestCase):
         r = self.run_plan()
         self.assertFalse(r["moves"])
         self.assertTrue(r["skipped"])
+
+    def test_confirmed_move_does_not_prompt_for_point_in_original_week(self):
+        self.ticket["logs"] = self.logs
+        old, = self.run_plan()["add"]
+        old[8] = True
+        dest = old.copy()
+        dest[0], dest[7], dest[8] = "2026-12-14 (一)", "jira-worklog:123:2026-W51", False
+        for log in self.logs:
+            log["started"] = "2026-12-14T00:00:00+0800"
+        ids = ["10", "11", "12"]
+        self.data.update(rows=[old], history={"2026-W51": [dest]},
+                         log_ids={old[7]: ids, dest[7]: ids})
+        r = self.run_plan()
+        self.assertFalse(r["moves"] + r["pending"] + r["add"] + r["switches"])
+        self.assertTrue(r["skipped"])
+        self.assertEqual(r["exclude_prs"], [URL])
+        self.data["log_ids"].pop(dest[7])
+        self.assertTrue(self.run_plan()["moves"])
+        self.data["log_ids"].clear()
+        self.assertTrue(self.run_plan()["pending"])
 
     def test_closed_scope_without_point_does_not_remove_pr(self):
         self.fields["assignee"] = {"accountId": "another"}

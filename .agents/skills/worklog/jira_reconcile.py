@@ -268,6 +268,12 @@ class Matches:
                 return True
         self.exclude.update(same)
         if row and row[5] == "jira" and (weeks or prior):
+            recorded = {w: set(self.log_ids.get(r[7], [])) for w, r in active
+                        if r[5] == "jira-worklog"}
+            if (weeks and len(prior) == len(active) and recorded.keys() == weeks.keys()
+                    and all(recorded[w] == ids.keys() for w, ids in weeks.items())):
+                result["skipped"].append(dict(key=row[7], reason="其他週已按工時計點"))
+                return True
             return pending("其他週已有工時紀錄，不再採計整張票的 Point")
         if not row:
             if bucket == "outside" and not any(r[5] in ("jira", "jira-worklog") for _, r in active):
@@ -280,7 +286,8 @@ class Matches:
         if target and cancelled(target[0][1]):
             result["skipped"].append(dict(key=row[7], week=target[0][0], reason="已取消"))
             return True
-        if not target and not prior and any(
+        replacing_point = current and any(r[5] == "jira" for _, r in active)
+        if not target and not prior and not replacing_point and any(
                 cancelled(r) and (r[5] != "jira-worklog" or row[5] == "jira") for _, r in related):
             return pending("已取消的工作不可重建")
         if target and (target[0][0] != self.week or target[0][1][0][:10] != row[0][:10]):
@@ -303,6 +310,14 @@ class Matches:
 
         previous = [(w, r) for w, r in active if r[7] != row[7] and
                     (r[5] != "jira-worklog" or w == self.week)]
+        if current and issue.get("reopens") and any(r[5] == "jira" for _, r in previous):
+            # A recorded Point covers the original delivery, not subsequent repairs.
+            points = [r for _, r in previous if r[5] == "jira"]
+            if len(points) != 1 or not any(
+                    t and points[0][0][:10] <= t.date().isoformat() and t <= issue["first_start"]
+                    for t in issue["reopens"]):
+                return pending("請核對重開時間與既有 Point 涵蓋的工時")
+            previous = [(w, r) for w, r in previous if r[5] != "jira"]
         if previous:
             if target:
                 return pending("已有多筆紀錄，請確認是否重複計點")
