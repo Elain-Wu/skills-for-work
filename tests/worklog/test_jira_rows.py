@@ -3,17 +3,8 @@ import unittest
 from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import patch
 from datetime import date
-from pathlib import Path
 
-import jira_rows as j
-
-START = date(2026, 12, 7)
-END = date(2026, 12, 13)
-SITE = "example.atlassian.net"
-
-
-def fixture():
-    return json.loads(Path(__file__).with_name("jira.json").read_text())
+from tests.worklog.support import END, SITE, START, fixture, jira_client, jira_rows as j
 
 
 class Rows(unittest.TestCase):
@@ -171,7 +162,7 @@ class Twg(unittest.TestCase):
             return CompletedProcess(cmd, 0, json.dumps(item), "")
         self.calls = []
         stream = iter(responses)
-        with patch.object(j.subprocess, "run", side_effect=respond):
+        with patch.object(jira_client.subprocess, "run", side_effect=respond):
             return j.run(start, start + 6 * j.DAY, self.snapshot, self.env)
 
     def test_no_weekly_results(self):
