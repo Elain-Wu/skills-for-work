@@ -5,14 +5,44 @@
 worklog 會將工作紀錄換算成週報點數。
 
 - 預設來源為 GitHub PR、PR 審查與 Google 行事曆。
-- Jira 透過 Teamwork Graph CLI（`twg`）登入。
+- 若要啟用 Jira，請安裝並登入 Teamwork Graph CLI（`twg`）。
 - 啟用 Jira 後，沒有連結 PR 的工作也能計點。
+- 每位成員的同一份工作只計點一次。
+- 計點時優先採用使用者在 Jira 登錄的工時。
+- 切換計點來源或跨週移動工時前，worklog 會先請使用者確認。
 
 首次使用前，請先完成 [worklog 設定](.agents/skills/worklog/README.md)。
 
-在本專案中啟動 Codex 後，可使用以下指令。
+請在 Codex 或 Claude Code 的對話框輸入對應指令。
 
-| 指令 | 用途 |
+| 操作 | Codex | Claude Code |
+|---|---|---|
+| 預覽本週工時 | `$worklog --dry-run` | `/worklog --dry-run` |
+| 預覽上週工時 | `$worklog 上週 --dry-run` | `/worklog 上週 --dry-run` |
+| 寫入本週工時 | `$worklog` | `/worklog` |
+| 寫入上週工時 | `$worklog 上週` | `/worklog 上週` |
+
+### 開發與測試
+
+| 程式 | 職責 |
 |---|---|
-| `$worklog --dry-run` | 預覽本週點數 |
-| `$worklog` | 寫入團隊週報 |
+| [jira_client.py](.agents/skills/worklog/jira_client.py) | 透過 `twg` 查詢 Jira，處理分頁與查詢錯誤 |
+| [jira_rows.py](.agents/skills/worklog/jira_rows.py) | 執行試算、計算點數並產生週報資料列 |
+| [jira_reconcile.py](.agents/skills/worklog/jira_reconcile.py) | 核對 PR 關聯、重複計點、來源切換與跨週異動 |
+
+在專案根目錄執行 [worklog 離線測試](tests/worklog/)。
+
+```sh
+python3 -B -m unittest discover -s tests/worklog -v
+```
+
+測試使用模擬資料。安裝 skill 時不需要複製 `tests/`。
+
+#### 如何增加其他來源
+
+1. 在 [SKILL.md](.agents/skills/worklog/SKILL.md) 的流程中說明資料取得方式。
+2. 為每列提供穩定的 `key`，例如 `jira:123`。worklog 依成員和 `key` 辨識重複紀錄。
+3. 在 [rules.md](.agents/skills/worklog/rules.md) 補上類別判斷與點數規則。
+4. 在 `source` 欄使用新的來源名稱。
+5. 在 `link` 欄放入原始網址。
+6. 向本專案提交 PR。
